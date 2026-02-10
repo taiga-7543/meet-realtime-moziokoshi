@@ -1,0 +1,144 @@
+/* Google Meet Transcriber - Overlay Styles */
+
+#gmt-container {
+  position: fixed !important;
+  bottom: 80px !important;
+  right: 16px !important;
+  width: 360px !important;
+  max-height: 500px !important;
+  background: #1e1e1e !important;
+  border: 1px solid #444 !important;
+  border-radius: 12px !important;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5) !important;
+  z-index: 999999 !important;
+  font-family: 'Noto Sans JP', 'Hiragino Sans', sans-serif !important;
+  font-size: 13px !important;
+  color: #e0e0e0 !important;
+  display: block !important;
+  overflow: hidden !important;
+}
+
+#gmt-container.gmt-minimized {
+  width: auto !important;
+  max-height: none !important;
+}
+
+/* Header */
+#gmt-header {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  padding: 8px 12px !important;
+  background: #282828 !important;
+  border-bottom: 1px solid #444 !important;
+  cursor: grab !important;
+  user-select: none !important;
+  border-radius: 12px 12px 0 0 !important;
+}
+
+.gmt-minimized #gmt-header {
+  border-radius: 12px !important;
+  border-bottom: none !important;
+}
+
+#gmt-title {
+  font-weight: 600 !important;
+  font-size: 13px !important;
+  color: #fff !important;
+}
+
+#gmt-controls {
+  display: flex !important;
+  gap: 4px !important;
+}
+
+.gmt-btn {
+  background: transparent !important;
+  border: none !important;
+  color: #aaa !important;
+  cursor: pointer !important;
+  padding: 4px 6px !important;
+  border-radius: 4px !important;
+  font-size: 14px !important;
+  line-height: 1 !important;
+  transition: background 0.15s, color 0.15s !important;
+}
+
+.gmt-btn:hover {
+  background: #444 !important;
+  color: #fff !important;
+}
+
+.gmt-btn.gmt-recording {
+  color: #f44336 !important;
+  animation: gmt-pulse 1.5s infinite !important;
+}
+
+@keyframes gmt-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+/* Content */
+#gmt-content {
+  padding: 8px 12px !important;
+  max-height: 340px !important;
+  overflow-y: auto !important;
+  scroll-behavior: smooth !important;
+}
+
+#gmt-content::-webkit-scrollbar {
+  width: 6px !important;
+}
+
+#gmt-content::-webkit-scrollbar-track {
+  background: transparent !important;
+}
+
+#gmt-content::-webkit-scrollbar-thumb {
+  background: #555 !important;
+  border-radius: 3px !important;
+}
+
+#gmt-placeholder {
+  color: #888 !important;
+  text-align: center !important;
+  padding: 24px 8px !important;
+  font-size: 13px !important;
+}
+
+.gmt-line {
+  padding: 4px 0 !important;
+  line-height: 1.5 !important;
+  border-bottom: 1px solid #333 !important;
+  word-break: break-word !important;
+}
+
+.gmt-line:last-child {
+  border-bottom: none !important;
+}
+
+.gmt-time {
+  color: #888 !important;
+  font-size: 11px !important;
+  margin-right: 6px !important;
+  font-family: monospace !important;
+}
+
+.gmt-interim {
+  color: #999 !important;
+  font-style: italic !important;
+}
+
+/* Status bar */
+#gmt-status {
+  padding: 6px 12px !important;
+  font-size: 11px !important;
+  color: #888 !important;
+  border-top: 1px solid #333 !important;
+  text-align: center !important;
+}
+
+#gmt-status.gmt-status-active {
+  color: #4caf50 !important;
+}

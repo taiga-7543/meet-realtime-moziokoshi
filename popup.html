@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="popup-container">
+    <h1 class="popup-title">文字起こし</h1>
+
+    <div id="status-section">
+      <div id="status-indicator" class="status-off">
+        <span id="status-dot"></span>
+        <span id="status-text">停止中</span>
+      </div>
+      <div id="transcript-count">文字起こし: 0 件</div>
+    </div>
+
+    <div class="popup-actions">
+      <button id="btn-toggle" class="popup-btn primary">▶ 開始</button>
+      <div class="popup-btn-row">
+        <button id="btn-copy" class="popup-btn secondary">コピー</button>
+        <button id="btn-download" class="popup-btn secondary">保存</button>
+      </div>
+    </div>
+
+    <div id="error-msg" class="error-msg" style="display:none;"></div>
+
+    <div class="popup-footer">
+      <p>Google Meet のページで使用してください</p>
+    </div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>
