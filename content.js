@@ -8,6 +8,15 @@
   let transcripts = [];
   let interimTranscript = '';
 
+  // ===== Extension Context Guard =====
+  function isExtensionValid() {
+    try {
+      return !!(chrome.runtime && chrome.runtime.id);
+    } catch (e) {
+      return false;
+    }
+  }
+
   // ===== Overlay UI =====
   function createOverlay() {
     if (document.getElementById('gmt-container')) return;
@@ -37,14 +46,19 @@
   }
 
   function bindEvents() {
-    document.getElementById('gmt-copy').addEventListener('click', copyTranscripts);
-    document.getElementById('gmt-download').addEventListener('click', downloadTranscripts);
-    document.getElementById('gmt-clear').addEventListener('click', clearTranscripts);
-    document.getElementById('gmt-minimize').addEventListener('click', toggleMinimize);
+    const copyBtn = document.getElementById('gmt-copy');
+    const dlBtn = document.getElementById('gmt-download');
+    const clearBtn = document.getElementById('gmt-clear');
+    const minBtn = document.getElementById('gmt-minimize');
+    if (copyBtn) copyBtn.addEventListener('click', copyTranscripts);
+    if (dlBtn) dlBtn.addEventListener('click', downloadTranscripts);
+    if (clearBtn) clearBtn.addEventListener('click', clearTranscripts);
+    if (minBtn) minBtn.addEventListener('click', toggleMinimize);
   }
 
   // ===== Drag =====
   function makeDraggable(el, handle) {
+    if (!el || !handle) return;
     let dragging = false;
     let offsetX = 0;
     let offsetY = 0;
@@ -68,7 +82,7 @@
 
     document.addEventListener('mouseup', () => {
       dragging = false;
-      handle.style.cursor = 'grab';
+      if (handle) handle.style.cursor = 'grab';
     });
   }
 
@@ -77,6 +91,7 @@
     const status = document.getElementById('gmt-status');
     const btn = document.getElementById('gmt-minimize');
     const container = document.getElementById('gmt-container');
+    if (!content || !status || !btn || !container) return;
 
     if (content.style.display === 'none') {
       content.style.display = 'block';
@@ -94,44 +109,58 @@
   }
 
   // ===== background / offscreen からの認識結果受信 =====
-  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    if (message.target !== 'content') return;
-
-    switch (message.type) {
-      case 'started':
-        isRecording = true;
-        setStatus('録音中...');
-        break;
-
-      case 'stopped':
-        isRecording = false;
-        interimTranscript = '';
-        setStatus('停止中 - 拡張アイコンで開始');
-        renderContent();
-        break;
-
-      case 'final':
-        if (message.text) {
-          transcripts.push({
-            time: message.timestamp,
-            text: message.text
-          });
-          interimTranscript = '';
-          renderContent();
-        }
-        break;
-
-      case 'interim':
-        interimTranscript = message.text || '';
-        renderContent();
-        break;
-
-      case 'error':
-        setStatus('エラー: ' + (message.error || '不明'));
-        break;
+  function setupMessageListener() {
+    if (!isExtensionValid()) {
+      console.warn('[GMT] Extension context invalid, skipping message listener setup');
+      return;
     }
-    return true;
-  });
+
+    try {
+      chrome.runtime.onMessage.addListener((message, _sender, _sendResponse) => {
+        // コンテキスト無効化チェック
+        if (!isExtensionValid()) return;
+        if (message.target !== 'content') return;
+
+        switch (message.type) {
+          case 'started':
+            isRecording = true;
+            setStatus('録音中...');
+            renderContent();
+            break;
+
+          case 'stopped':
+            isRecording = false;
+            interimTranscript = '';
+            setStatus('停止中 - 拡張アイコンで開始');
+            renderContent();
+            break;
+
+          case 'final':
+            if (message.text) {
+              transcripts.push({
+                time: message.timestamp,
+                text: message.text
+              });
+              interimTranscript = '';
+              renderContent();
+            }
+            break;
+
+          case 'interim':
+            interimTranscript = message.text || '';
+            renderContent();
+            break;
+
+          case 'error':
+            setStatus('エラー: ' + (message.error || '不明'));
+            break;
+        }
+        return true;
+      });
+    } catch (e) {
+      console.warn('[GMT] Failed to setup message listener:', e.message);
+    }
+  }
 
   // ===== UI Update =====
   function setStatus(text) {
@@ -234,5 +263,6 @@
   // ===== Init =====
   if (window.location.hostname === 'meet.google.com') {
     createOverlay();
+    setupMessageListener();
   }
 })();

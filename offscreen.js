@@ -3,28 +3,64 @@
 
 let recognition = null;
 let isRecording = false;
+let isProcessing = false;
 let audioContext = null;
 let mediaStream = null;
 
-// ===== メッセージ受信 =====
-chrome.runtime.onMessage.addListener((message) => {
-  if (message.target !== 'offscreen') return;
-
-  switch (message.action) {
-    case 'startRecognition':
-      startRecognition(message.streamId);
-      break;
-    case 'stopRecognition':
-      stopRecognition();
-      break;
+// ===== Context Guard =====
+function isContextValid() {
+  try {
+    return !!(chrome.runtime && chrome.runtime.id);
+  } catch (e) {
+    return false;
   }
-});
+}
+
+function safeSend(data) {
+  if (!isContextValid()) {
+    console.warn('[GMT offscreen] Context invalidated, skipping send');
+    return;
+  }
+  try {
+    chrome.runtime.sendMessage(data).catch(() => {
+      console.warn('[GMT offscreen] Runtime message delivery failed');
+    });
+  } catch (e) {
+    console.warn('[GMT offscreen] sendMessage failed:', e.message);
+  }
+}
+
+// ===== メッセージ受信 =====
+try {
+  chrome.runtime.onMessage.addListener((message) => {
+    if (!isContextValid()) return;
+    if (message.target !== 'offscreen') return;
+
+    switch (message.action) {
+      case 'startRecognition':
+        startRecognition(message.streamId);
+        break;
+      case 'stopRecognition':
+        stopRecognition();
+        break;
+    }
+  });
+} catch (e) {
+  console.warn('[GMT offscreen] Failed to setup message listener:', e.message);
+}
 
 // ===== 音声キャプチャ＋認識開始 =====
 async function startRecognition(streamId) {
+  // 再入防止
+  if (isProcessing) {
+    console.warn('[GMT offscreen] startRecognition already in progress');
+    return;
+  }
+  isProcessing = true;
+
   try {
-    // 既存のセッションをクリーンアップ
-    stopRecognition();
+    // 既存のセッションをクリーンアップ（safeSendでのstopped通知はスキップ）
+    cleanupResources();
 
     // タブ音声の MediaStream を取得
     mediaStream = await navigator.mediaDevices.getUserMedia({
@@ -44,7 +80,8 @@ async function startRecognition(streamId) {
     // SpeechRecognition 起動
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) {
-      sendToContent('error', { error: 'SpeechRecognition API が利用できません' });
+      safeSend({ target: 'content', type: 'error', error: 'SpeechRecognition API が利用できません' });
+      isProcessing = false;
       return;
     }
 
@@ -60,12 +97,16 @@ async function startRecognition(streamId) {
         const text = result[0].transcript;
 
         if (result.isFinal) {
-          sendToContent('final', {
+          safeSend({
+            target: 'content',
+            type: 'final',
             text: text.trim(),
             timestamp: getTimestamp()
           });
         } else {
-          sendToContent('interim', {
+          safeSend({
+            target: 'content',
+            type: 'interim',
             text: text
           });
         }
@@ -76,14 +117,14 @@ async function startRecognition(streamId) {
       console.warn('[GMT offscreen] Recognition error:', event.error);
 
       if (event.error === 'not-allowed') {
-        sendToContent('error', { error: 'マイクの使用が許可されていません' });
+        safeSend({ target: 'content', type: 'error', error: 'マイクの使用が許可されていません' });
         isRecording = false;
       } else if (event.error === 'no-speech') {
         // 無音 → onend で自動再起動
       } else if (event.error === 'aborted') {
         // 意図的な停止
       } else if (event.error === 'network') {
-        sendToContent('error', { error: 'ネットワークエラー。再試行中...' });
+        safeSend({ target: 'content', type: 'error', error: 'ネットワークエラー。再試行中...' });
       }
     };
 
@@ -95,16 +136,17 @@ async function startRecognition(streamId) {
             try {
               recognition.start();
             } catch (e) {
-              console.error('[GMT offscreen] Restart failed:', e);
+              console.warn('[GMT offscreen] Restart failed:', e.message);
               // 少し長めに待って再試行
               setTimeout(() => {
                 if (isRecording && recognition) {
                   try {
                     recognition.start();
                   } catch (e2) {
-                    sendToContent('error', { error: '音声認識の再起動に失敗しました' });
+                    console.error('[GMT offscreen] Final restart failed:', e2.message);
+                    safeSend({ target: 'content', type: 'error', error: '音声認識の再起動に失敗しました' });
                     isRecording = false;
-                    sendToContent('stopped', {});
+                    safeSend({ target: 'content', type: 'stopped' });
                   }
                 }
               }, 1000);
@@ -116,17 +158,27 @@ async function startRecognition(streamId) {
 
     recognition.start();
     isRecording = true;
-    sendToContent('started', {});
+    safeSend({ target: 'content', type: 'started' });
 
   } catch (err) {
     console.error('[GMT offscreen] startRecognition failed:', err);
-    sendToContent('error', { error: err.message });
-    cleanup();
+    safeSend({ target: 'content', type: 'error', error: err.message });
+    cleanupResources();
+  } finally {
+    isProcessing = false;
   }
 }
 
 // ===== 認識停止 =====
 function stopRecognition() {
+  // 再入防止
+  if (isProcessing) {
+    console.warn('[GMT offscreen] stopRecognition called while processing');
+    isRecording = false;
+    return;
+  }
+  isProcessing = true;
+
   isRecording = false;
 
   if (recognition) {
@@ -138,30 +190,36 @@ function stopRecognition() {
     recognition = null;
   }
 
-  cleanup();
-  sendToContent('stopped', {});
+  cleanupResources();
+  safeSend({ target: 'content', type: 'stopped' });
+  isProcessing = false;
 }
 
 // ===== リソースクリーンアップ =====
-function cleanup() {
+function cleanupResources() {
   if (audioContext) {
-    audioContext.close().catch(() => {});
+    try {
+      audioContext.close();
+    } catch (e) {
+      console.warn('[GMT offscreen] AudioContext close failed:', e.message);
+    }
     audioContext = null;
   }
 
   if (mediaStream) {
-    mediaStream.getTracks().forEach((track) => track.stop());
+    try {
+      mediaStream.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch (e) {
+          // トラック停止失敗は無視
+        }
+      });
+    } catch (e) {
+      console.warn('[GMT offscreen] MediaStream cleanup failed:', e.message);
+    }
     mediaStream = null;
   }
-}
-
-// ===== Content Script へ結果送信 =====
-function sendToContent(type, data) {
-  chrome.runtime.sendMessage({
-    target: 'content',
-    type: type,
-    ...data
-  });
 }
 
 // ===== タイムスタンプ =====
