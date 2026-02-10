@@ -1,10 +1,10 @@
 // content.js - Google Meet 文字起こし Content Script
+// UI表示 + background.js からの認識結果受信
 (function () {
   'use strict';
 
   // ===== State =====
   let isRecording = false;
-  let recognition = null;
   let transcripts = [];
   let interimTranscript = '';
 
@@ -19,7 +19,6 @@
       <div id="gmt-header">
         <span id="gmt-title">文字起こし</span>
         <div id="gmt-controls">
-          <button id="gmt-toggle" class="gmt-btn" title="開始">&#9654;</button>
           <button id="gmt-copy" class="gmt-btn" title="コピー">&#128203;</button>
           <button id="gmt-download" class="gmt-btn" title="ダウンロード">&#128190;</button>
           <button id="gmt-clear" class="gmt-btn" title="クリア">&#128465;</button>
@@ -27,9 +26,9 @@
         </div>
       </div>
       <div id="gmt-content">
-        <div id="gmt-placeholder">「▶」を押して文字起こしを開始</div>
+        <div id="gmt-placeholder">拡張機能アイコンをクリックして文字起こしを開始</div>
       </div>
-      <div id="gmt-status">停止中</div>
+      <div id="gmt-status">停止中 - 拡張アイコンで開始</div>
     `;
 
     document.body.appendChild(container);
@@ -38,7 +37,6 @@
   }
 
   function bindEvents() {
-    document.getElementById('gmt-toggle').addEventListener('click', toggleRecording);
     document.getElementById('gmt-copy').addEventListener('click', copyTranscripts);
     document.getElementById('gmt-download').addEventListener('click', downloadTranscripts);
     document.getElementById('gmt-clear').addEventListener('click', clearTranscripts);
@@ -95,147 +93,47 @@
     }
   }
 
-  // ===== Speech Recognition =====
-  function initRecognition() {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
-      setStatus('お使いのブラウザはWeb Speech APIに対応していません');
-      return null;
-    }
+  // ===== background / offscreen からの認識結果受信 =====
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (message.target !== 'content') return;
 
-    const rec = new SR();
-    rec.lang = 'ja-JP';
-    rec.continuous = true;
-    rec.interimResults = true;
-    rec.maxAlternatives = 1;
+    switch (message.type) {
+      case 'started':
+        isRecording = true;
+        setStatus('録音中...');
+        break;
 
-    rec.onresult = (event) => {
-      let interim = '';
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const result = event.results[i];
-        if (result.isFinal) {
-          const text = result[0].transcript.trim();
-          if (text) {
-            const now = new Date();
-            transcripts.push({
-              time: now.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-              text: text
-            });
-          }
-        } else {
-          interim += result[0].transcript;
+      case 'stopped':
+        isRecording = false;
+        interimTranscript = '';
+        setStatus('停止中 - 拡張アイコンで開始');
+        renderContent();
+        break;
+
+      case 'final':
+        if (message.text) {
+          transcripts.push({
+            time: message.timestamp,
+            text: message.text
+          });
+          interimTranscript = '';
+          renderContent();
         }
-      }
-      interimTranscript = interim;
-      renderContent();
-    };
+        break;
 
-    rec.onerror = (event) => {
-      console.warn('[GMT] Speech recognition error:', event.error);
-      switch (event.error) {
-        case 'not-allowed':
-          setStatus('マイクの使用が許可されていません');
-          isRecording = false;
-          updateToggleBtn();
-          break;
-        case 'no-speech':
-          // 無音 → 自動再起動されるので何もしない
-          break;
-        case 'network':
-          setStatus('ネットワークエラー。再試行中...');
-          break;
-        case 'aborted':
-          break;
-        default:
-          setStatus('エラー: ' + event.error);
-          break;
-      }
-    };
+      case 'interim':
+        interimTranscript = message.text || '';
+        renderContent();
+        break;
 
-    rec.onend = () => {
-      if (isRecording) {
-        // 自動再起動
-        try {
-          setTimeout(() => {
-            if (isRecording) rec.start();
-          }, 300);
-        } catch (e) {
-          console.error('[GMT] Restart failed:', e);
-          isRecording = false;
-          updateToggleBtn();
-          setStatus('停止中');
-        }
-      }
-    };
-
-    return rec;
-  }
-
-  function toggleRecording() {
-    if (isRecording) {
-      stopRecording();
-    } else {
-      startRecording();
+      case 'error':
+        setStatus('エラー: ' + (message.error || '不明'));
+        break;
     }
-  }
+    return true;
+  });
 
-  function startRecording() {
-    if (!recognition) {
-      recognition = initRecognition();
-    }
-    if (!recognition) return;
-
-    try {
-      recognition.start();
-      isRecording = true;
-      updateToggleBtn();
-      setStatus('録音中...');
-    } catch (e) {
-      console.error('[GMT] Start failed:', e);
-      // already started の場合はstop→start
-      if (e.message && e.message.includes('already started')) {
-        recognition.stop();
-        setTimeout(() => {
-          try {
-            recognition.start();
-            isRecording = true;
-            updateToggleBtn();
-            setStatus('録音中...');
-          } catch (e2) {
-            setStatus('開始できませんでした');
-          }
-        }, 500);
-      } else {
-        setStatus('開始できませんでした: ' + e.message);
-      }
-    }
-  }
-
-  function stopRecording() {
-    isRecording = false;
-    if (recognition) {
-      recognition.stop();
-    }
-    interimTranscript = '';
-    updateToggleBtn();
-    setStatus('停止中');
-    renderContent();
-  }
-
-  function updateToggleBtn() {
-    const btn = document.getElementById('gmt-toggle');
-    if (!btn) return;
-    if (isRecording) {
-      btn.innerHTML = '&#9632;'; // ■ stop
-      btn.title = '停止';
-      btn.classList.add('gmt-recording');
-    } else {
-      btn.innerHTML = '&#9654;'; // ▶ play
-      btn.title = '開始';
-      btn.classList.remove('gmt-recording');
-    }
-  }
-
+  // ===== UI Update =====
   function setStatus(text) {
     const el = document.getElementById('gmt-status');
     if (!el) return;
@@ -249,7 +147,9 @@
     if (!content) return;
 
     if (transcripts.length === 0 && !interimTranscript) {
-      content.innerHTML = '<div id="gmt-placeholder">「▶」を押して文字起こしを開始</div>';
+      content.innerHTML = isRecording
+        ? '<div id="gmt-placeholder">音声を待っています...</div>'
+        : '<div id="gmt-placeholder">拡張機能アイコンをクリックして文字起こしを開始</div>';
       return;
     }
 
@@ -286,7 +186,6 @@
     navigator.clipboard.writeText(text).then(() => {
       flashStatus('コピーしました');
     }).catch(() => {
-      // フォールバック
       const ta = document.createElement('textarea');
       ta.value = text;
       ta.style.position = 'fixed';
@@ -328,39 +227,9 @@
   function flashStatus(msg) {
     setStatus(msg);
     setTimeout(() => {
-      setStatus(isRecording ? '録音中...' : '停止中');
+      setStatus(isRecording ? '録音中...' : '停止中 - 拡張アイコンで開始');
     }, 2000);
   }
-
-  // ===== Message Handling (from popup) =====
-  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    switch (message.action) {
-      case 'getStatus':
-        sendResponse({
-          isRecording: isRecording,
-          transcriptCount: transcripts.length
-        });
-        break;
-      case 'toggle':
-        toggleRecording();
-        sendResponse({ isRecording: isRecording });
-        break;
-      case 'show':
-        const c = document.getElementById('gmt-container');
-        if (c) c.style.display = 'block';
-        sendResponse({ ok: true });
-        break;
-      case 'copy':
-        copyTranscripts();
-        sendResponse({ ok: true });
-        break;
-      case 'download':
-        downloadTranscripts();
-        sendResponse({ ok: true });
-        break;
-    }
-    return true;
-  });
 
   // ===== Init =====
   if (window.location.hostname === 'meet.google.com') {
